@@ -1,17 +1,8 @@
 name: Daily News Brief
 on:
-  schedule:
-    # GitHub starts scheduled runs hours late (median ~3.6h, worst ~8h here),
-    # worst on the hour. Each edition gets three early, off-peak triggers; the
-    # guard step below skips the extras once a fresh edition is live.
-    # Morning edition (aim: ready by 7 AM Mountain = 13:00 UTC)
-    - cron: '17 7 * * *'
-    - cron: '41 8 * * *'
-    - cron: '7 10 * * *'
-    # Afternoon edition (aim: ready by 3 PM Mountain = 21:00 UTC)
-    - cron: '17 15 * * *'
-    - cron: '41 16 * * *'
-    - cron: '7 18 * * *'
+   schedule:
+    # Try every hour; the guard step only builds if the edition is 6+ hours old.
+    - cron: '23 * * * *'
   workflow_dispatch:
   push:
     branches: [ main ]
@@ -46,7 +37,7 @@ jobs:
           if [ -n "$BUILT" ] && BUILT_TS=$(date -d "$BUILT" +%s 2>/dev/null); then
             AGE=$(( $(date +%s) - BUILT_TS ))
             echo "Live edition built $BUILT (${AGE}s ago)"
-            if [ "$AGE" -lt 18000 ]; then
+            if [ "$AGE" -lt 21600 ]; then
               echo "Fresh enough - skipping this run."
               echo "skip=true" >> "$GITHUB_OUTPUT"
             fi

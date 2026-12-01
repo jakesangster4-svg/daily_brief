@@ -1,6 +1,6 @@
 name: Daily News Brief
 on:
-   schedule:
+schedule:
     # Try every hour; the guard step only builds if the edition is 6+ hours old.
     - cron: '23 * * * *'
   workflow_dispatch:

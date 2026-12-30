@@ -1,12 +1,10 @@
 name: Daily News Brief
 on:
-  schedule:
-    # Try every hour; the guard step only builds if the edition is 6+ hours old.
-    - cron: '23 * * * *'
+  # Started once a day by cron-job.org ("Run workflow" does the same by hand).
   workflow_dispatch:
   push:
     branches: [ main ]
-    paths: [ 'agent.js', 'daily-data.js', '.github/workflows/daily.yml' ]
+    paths: [ 'agent.js', '.github/workflows/daily.yml' ]
 
 permissions:
   contents: read
@@ -21,63 +19,37 @@ concurrency:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # Scheduled runs only: if the live edition is under 5 hours old, a
-      # sibling trigger already did the job. Manual and push runs always build.
-      - name: Skip if a fresh edition is already live
-        id: guard
-        if: github.event_name == 'schedule'
-        run: |
-          URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/?_=$(date +%s)"
-          BUILT=$(curl -fsS --max-time 20 "$URL" | grep -o 'data-built="[^"]*"' | head -1 | sed 's/data-built="//; s/"$//' || true)
-          if [ -n "$BUILT" ] && BUILT_TS=$(date -d "$BUILT" +%s 2>/dev/null); then
-            AGE=$(( $(date +%s) - BUILT_TS ))
-            echo "Live edition built $BUILT (${AGE}s ago)"
-            if [ "$AGE" -lt 21600 ]; then
-              echo "Fresh enough - skipping this run."
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "Could not read live build time - building."
-          fi
-
       - name: Check out the repo
-        if: steps.guard.outputs.skip != 'true'
         uses: actions/checkout@v4
 
       - name: Set up Node.js
-        if: steps.guard.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
       - name: Install dependencies
-        if: steps.guard.outputs.skip != 'true'
         run: npm install
 
       - name: Run the news agent
-        if: steps.guard.outputs.skip != 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: node agent.js
 
       - name: Prepare site folder
-        if: steps.guard.outputs.skip != 'true'
         run: |
           mkdir -p _site
           cp index.html _site/index.html
 
       - name: Upload Pages artifact
-        if: steps.guard.outputs.skip != 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
       - name: Deploy to GitHub Pages
-        if: steps.guard.outputs.skip != 'true'
         id: deployment
         uses: actions/deploy-pages@v4

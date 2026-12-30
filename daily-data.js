@@ -286,6 +286,6 @@ function renderDailyData(points, escapeHtml) {
 const stateScript = (state) =>
   '<script type="application/json" id="daily-data">' + JSON.stringify(state).replace(/</g, '\\u003c') + '</script>';
 
-const DAILY_DATA_CSS = '.daily-data{border:1px solid var(--rule-soft);border-radius:10px;padding:20px 24px;margin-bottom:28px}.daily-data-label{font-family:"DM Mono",monospace;font-size:11px;letter-spacing:.25em;text-transform:uppercase;color:var(--navy);font-weight:500}.data-point{padding:16px 0;border-bottom:1px solid var(--rule-soft)}.data-point:last-child{border-bottom:none;padding-bottom:0}.data-figure{font-family:"Fraunces",serif;font-size:26px;font-weight:600;color:var(--accent);line-height:1.2;margin-bottom:6px}.data-text{font-size:16px;line-height:1.6;color:var(--ink-2);margin-bottom:8px}';
+const DAILY_DATA_CSS = '.daily-data{border:1px solid var(--rule-soft);border-radius:10px;padding:20px 24px;margin-top:24px}.daily-data-label{font-family:"DM Mono",monospace;font-size:11px;letter-spacing:.25em;text-transform:uppercase;color:var(--navy);font-weight:500}.data-point{padding:16px 0;border-bottom:1px solid var(--rule-soft)}.data-point:last-child{border-bottom:none;padding-bottom:0}.data-figure{font-family:"Fraunces",serif;font-size:26px;font-weight:600;color:var(--accent);line-height:1.2;margin-bottom:6px}.data-text{font-size:16px;line-height:1.6;color:var(--ink-2);margin-bottom:8px}';
 
 module.exports = { getDailyData, renderDailyData, stateScript, DAILY_DATA_CSS };

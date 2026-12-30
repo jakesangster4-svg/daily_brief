@@ -91,7 +91,7 @@ async function research(category, items, recent, deps, today) {
     'Today is ' + today + '. Find data points for the "Daily Data" box in the "' + category + '" section of a daily news briefing read by a busy professional.',
     'Search the web for numbers that make a reader stop: a comparison (for example how far the US trails China in building energy infrastructure), a trend over time, a market size, or a surprising share. Good territory for this section: ' + (FOCUS[category] || category) + '.',
     'Connect them to today\'s news where you can:\n' + stories,
-    'Rules:\n- Every figure must come from a page you found by searching, or be stated in one of the story titles above. Never supply a number from memory and never estimate one.\n- Prefer original sources (government agencies, international bodies, research firms) over news rewrites.\n- Give the year or period each figure covers, and prefer the most recent.\n- Cover a different topic with each data point.' +
+    'Rules:\n- Every figure must come from a page you found by searching, or be stated in one of the story titles above. Never supply a number from memory and never estimate one.\n- Prefer original sources (government agencies, international bodies, research firms) over news rewrites.\n- Give the year or period each figure covers, and prefer the most recent.\n- Cover a different topic with each data point.\n- Leave out any number you only saw in a headline or could not confirm on a page. Write plain facts, with no notes about your research.' +
       (recent.length ? '\n- These were used in recent days, so find different ones:\n' + recent.map(r => '  - ' + r).join('\n') : ''),
     'Then call the submit_data tool with 5 data points, strongest first.'
   ].join('\n\n');
@@ -189,7 +189,7 @@ async function edit(found, deps) {
       fallbacks: 'default',
       tools: [EDITOR_TOOL],
       tool_choice: { type: 'auto' },
-      messages: [{ role: 'user', content: 'You write the "Daily Data" boxes for a witty daily briefing read by busy professionals. For EACH category below, pick the ' + PER_CATEGORY + ' most surprising or useful candidates and rewrite each one\'s text in one or two sentences: dry, candid wit like a sharp columnist, never goofy. Keep every fact exactly as given. Do not add any number, comparison or claim that is not in that candidate.\n\n' + list + '\n\nDeliver your picks by calling the choose_data tool exactly once.' }]
+      messages: [{ role: 'user', content: 'You write the "Daily Data" boxes for a witty daily briefing read by busy professionals. For EACH category below, pick the ' + PER_CATEGORY + ' most surprising or useful candidates and rewrite each one\'s text in one or two sentences: dry, candid wit like a sharp columnist, never goofy. Keep every fact exactly as given. Do not add any number, comparison or claim that is not in that candidate. Readers see your text as-is, so never mention the research, the candidates, or whether something was verified. Skip a weak or unverified candidate (for example a number taken only from a headline) when a stronger one is available.\n\n' + list + '\n\nDeliver your picks by calling the choose_data tool exactly once.' }]
     }, 2);
     usage = data.usage || {};
     const call = (data.content || []).find(c => c.type === 'tool_use' && c.name === 'choose_data');

@@ -6,6 +6,7 @@ const SITE_URL = 'https://jakesangster4-svg.github.io/daily_brief/';
 const BUDGET_MS = 4 * 60 * 1000; // publish without data rather than run longer
 const AT_ONCE = 3;               // categories researched at the same time
 const HISTORY_DAYS = 14;         // how long to remember numbers already used
+const PER_CATEGORY = 3;
 
 const FOCUS = {
   'AI & Technology': 'compute and data center spending, adoption, chip supply, US vs China',
@@ -80,7 +81,7 @@ async function loadPublishedState() {
 function pickPoints(points, knownUrls) {
   return (points || [])
     .filter(p => p && p.figure && p.text && knownUrls.has(normalizeUrl(p.sourceUrl)))
-    .slice(0, 3)
+    .slice(0, 5)
     .map(p => ({ figure: p.figure, text: p.text, period: p.period, sourceName: p.sourceName, url: p.sourceUrl }));
 }
 
@@ -92,7 +93,7 @@ async function research(category, items, recent, deps, today) {
     'Connect them to today\'s news where you can:\n' + stories,
     'Rules:\n- Every figure must come from a page you found by searching, or be stated in one of the story titles above. Never supply a number from memory and never estimate one.\n- Prefer original sources (government agencies, international bodies, research firms) over news rewrites.\n- Give the year or period each figure covers, and prefer the most recent.\n- Cover a different topic with each data point.' +
       (recent.length ? '\n- These were used in recent days, so find different ones:\n' + recent.map(r => '  - ' + r).join('\n') : ''),
-    'Then call the submit_data tool with 4 data points, strongest first.'
+    'Then call the submit_data tool with 5 data points, strongest first.'
   ].join('\n\n');
 
   const messages = [{ role: 'user', content: prompt }];
@@ -139,6 +140,79 @@ async function research(category, items, recent, deps, today) {
   throw new Error('no data after 4 steps');
 }
 
+const EDITOR_TOOL = {
+  name: 'choose_data',
+  description: 'The chosen data points with their rewritten text.',
+  strict: true,
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      picks: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: { type: 'string', description: 'The candidate id, copied exactly.' },
+            text: { type: 'string', description: 'One or two witty sentences about this number.' }
+          },
+          required: ['id', 'text']
+        }
+      }
+    },
+    required: ['picks']
+  }
+};
+
+const numbersIn = (s) => String(s).match(/\d+(?:[.,]\d+)*/g) || [];
+
+// A rewrite may only use numbers the researched data point already had.
+function addsNoNumbers(rewrite, point) {
+  const known = new Set(numbersIn([point.figure, point.text, point.period].join(' ')));
+  return numbersIn(rewrite).every(n => known.has(n));
+}
+
+// One call to the writer for all new categories. If it fails, the
+// researcher's own top three are shown instead.
+async function edit(found, deps) {
+  const candidates = new Map();
+  Object.keys(found).forEach(category => found[category].forEach((p, i) => candidates.set(category + ' #' + (i + 1), { category, point: p })));
+  const chosen = {};
+  let usage = {};
+  try {
+    const list = Array.from(candidates, ([id, c]) => 'id: ' + id + '\nnumber: ' + c.point.figure + ' (' + c.point.period + ')\nfacts: ' + c.point.text).join('\n\n');
+    const data = await deps.callClaude({
+      model: deps.editorModel,
+      max_tokens: 16000,
+      output_config: { effort: 'low' },
+      fallbacks: 'default',
+      tools: [EDITOR_TOOL],
+      tool_choice: { type: 'auto' },
+      messages: [{ role: 'user', content: 'You write the "Daily Data" boxes for a witty daily briefing read by busy professionals. For EACH category below, pick the ' + PER_CATEGORY + ' most surprising or useful candidates and rewrite each one\'s text in one or two sentences: dry, candid wit like a sharp columnist, never goofy. Keep every fact exactly as given. Do not add any number, comparison or claim that is not in that candidate.\n\n' + list + '\n\nDeliver your picks by calling the choose_data tool exactly once.' }]
+    }, 2);
+    usage = data.usage || {};
+    const call = (data.content || []).find(c => c.type === 'tool_use' && c.name === 'choose_data');
+    if (!call || data.stop_reason !== 'tool_use') throw new Error('stop_reason=' + data.stop_reason);
+    call.input.picks.forEach(pick => {
+      const c = candidates.get(pick.id);
+      if (!c) return;
+      candidates.delete(pick.id);
+      const list = chosen[c.category] || (chosen[c.category] = []);
+      if (list.length < PER_CATEGORY) list.push(addsNoNumbers(pick.text, c.point) ? { ...c.point, text: pick.text } : c.point);
+    });
+  } catch (err) {
+    console.log('  Daily Data editor error: ' + err.message);
+  }
+  Object.keys(found).forEach(category => {
+    const list = chosen[category] || (chosen[category] = []);
+    found[category].forEach(p => {
+      if (list.length < PER_CATEGORY && !list.some(x => x.url === p.url && x.figure === p.figure)) list.push(p);
+    });
+  });
+  return { chosen, usage };
+}
+
 // categories: [{ category, items }]. Never throws: a category that fails is left
 // empty, shown without a data box, and retried by the next edition.
 async function getDailyData(categories, deps) {
@@ -161,6 +235,7 @@ async function getDailyData(categories, deps) {
   });
 
   let closed = false;
+  const found = {};
   const worker = async () => {
     while (todo.length && !closed) {
       const { category, items } = todo.shift();
@@ -168,8 +243,8 @@ async function getDailyData(categories, deps) {
         const past = (state.history[category] || []).filter(h => h.date >= cutoff);
         const { points, usage } = await research(category, items, past.map(h => h.text), deps, today);
         if (closed) return;
-        state.categories[category] = points;
-        state.history[category] = past.concat(points.map(p => ({ date: today, text: p.figure + ': ' + p.text })));
+        found[category] = points;
+        state.history[category] = past;
         Object.keys(usage).forEach(k => { state.usage[k] += usage[k]; });
         console.log('  ' + category + ': ' + points.length + ' data points (' + usage.searches + ' searches, ' + usage.input + ' tokens in, ' + usage.output + ' out)');
       } catch (err) {
@@ -185,6 +260,15 @@ async function getDailyData(categories, deps) {
   ]);
   clearTimeout(timer);
   closed = true;
+
+  if (Object.keys(found).length) {
+    const { chosen, usage } = await edit(found, deps);
+    state.editor = { input: usage.input_tokens || 0, output: usage.output_tokens || 0 };
+    Object.keys(chosen).forEach(category => {
+      state.categories[category] = chosen[category];
+      state.history[category] = (state.history[category] || []).concat(chosen[category].map(p => ({ date: today, text: p.figure + ': ' + p.text })));
+    });
+  }
   return state;
 }
 

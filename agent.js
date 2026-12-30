@@ -88,10 +88,11 @@ const SOURCES = {
 
 // Models get retired. If every summary fails with "not_found_error", pick the
 // replacement here: https://platform.claude.com/docs/en/about-claude/model-deprecations
-// Haiku keeps the monthly bill low. For sharper writing at roughly 20x the
-// token price, use 'claude-sonnet-5-6'.
-const CLAUDE_MODEL = 'claude-haiku-5-5';
-const MAX_ITEMS_PER_SOURCE = 5;
+// The writer does everything you read; the researcher only does web searches
+// for Daily Data, where a cheap model keeps the bill down (about $10 a month).
+const CLAUDE_MODEL = 'claude-sonnet-5-6';
+const RESEARCH_MODEL = 'claude-haiku-5-5';
+const MAX_ITEMS_PER_SOURCE = 4;
 const MAX_ITEM_AGE_DAYS = 7; // ignore anything older than this so the brief stays current
 const OUTPUT_FILE = path.join(__dirname, 'index.html');
 
@@ -185,7 +186,7 @@ const BRIEF_TOOL = {
     properties: {
       bullets: {
         type: 'array',
-        description: '5 to 10 bullets, chosen by how much genuinely matters today.',
+        description: '5 to 7 bullets, chosen by how much genuinely matters today.',
         items: {
           type: 'object',
           additionalProperties: false,
@@ -226,7 +227,9 @@ async function callClaude(body, attempts) {
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': ANTHROPIC_API_KEY,
-          'anthropic-version': '2023-06-01'
+          'anthropic-version': '2023-06-01',
+          // Lets another model answer if the writer declines a news story.
+          ...(body.fallbacks ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : {})
         },
         body: JSON.stringify(body),
         signal: controller.signal
@@ -274,7 +277,7 @@ async function summarizeWithClaude(categoryName, items) {
     '\nPREVIEW: ' + safeString(item.summary).slice(0, 280)
   ).join('\n\n');
 
-  const prompt = 'You are the writer behind a wildly popular daily briefing - think Morning Brew wit crossed with a sharp friend who actually read every article and is not afraid to be honest about it. Your readers are smart, busy professionals who want the real takeaway AND a reason to smile.\n\nHere are today\'s articles from the "' + categoryName + '" category:\n\n' + headlineList + '\n\nPrioritize the freshest, most newsworthy items (see each item\'s DATE) - today\'s and this week\'s developments. Do not feature stale or dated stories just to hit a number; it is better to write fewer bullets than to pad with old news.\n\nWrite 5 to 10 bullet points (pick the number based on how much genuinely matters today - do not pad). Each bullet MUST:\n- Lead with the single most important fact, number, or development\n- Include the hard specifics: dollar amounts, percentages, names, dates. The numbers are the point.\n- Be written in a HUMOROUSLY CANDID voice - dry wit, the occasional knowing aside, calling things what they are. Smart and funny, never goofy or cringe. Think a witty columnist, not a stand-up comedian.\n- Be 2-3 punchy sentences. Tight. Every word earns its place.\n- Start with a fitting emoji\n- Reference the article index in "sourceIndex"\n\nTONE EXAMPLES (match this energy):\n"WeWork is trying the IPO thing again, because apparently nobody in that building learned anything the first time. The new pitch values them at 9B dollars - down a cool 91 percent from their 2019 peak of 47B. Bold strategy to ask public markets for money you set on fire once already."\n"OpenAI dropped GPT-5 and it can now book your flights, which is great until it books you a window seat in row 47. The model reportedly cost 2B dollars plus to train, so those reasoning skills better be worth it. Microsoft, who owns 49 percent, is presumably thrilled."\n\nAlso pick the SINGLE biggest story and write a 3-4 sentence Top Story in the same candid, witty voice.';
+  const prompt = 'You are the writer behind a wildly popular daily briefing - think Morning Brew wit crossed with a sharp friend who actually read every article and is not afraid to be honest about it. Your readers are smart, busy professionals who want the real takeaway AND a reason to smile.\n\nHere are today\'s articles from the "' + categoryName + '" category:\n\n' + headlineList + '\n\nPrioritize the freshest, most newsworthy items (see each item\'s DATE) - today\'s and this week\'s developments. Do not feature stale or dated stories just to hit a number; it is better to write fewer bullets than to pad with old news.\n\nWrite 5 to 7 bullet points (pick the number based on how much genuinely matters today - do not pad). Each bullet MUST:\n- Lead with the single most important fact, number, or development\n- Include the hard specifics: dollar amounts, percentages, names, dates. The numbers are the point.\n- Be written in a HUMOROUSLY CANDID voice - dry wit, the occasional knowing aside, calling things what they are. Smart and funny, never goofy or cringe. Think a witty columnist, not a stand-up comedian.\n- Be 2-3 punchy sentences. Tight. Every word earns its place.\n- Start with a fitting emoji\n- Reference the article index in "sourceIndex"\n\nTONE EXAMPLES (match this energy):\n"WeWork is trying the IPO thing again, because apparently nobody in that building learned anything the first time. The new pitch values them at 9B dollars - down a cool 91 percent from their 2019 peak of 47B. Bold strategy to ask public markets for money you set on fire once already."\n"OpenAI dropped GPT-5 and it can now book your flights, which is great until it books you a window seat in row 47. The model reportedly cost 2B dollars plus to train, so those reasoning skills better be worth it. Microsoft, who owns 49 percent, is presumably thrilled."\n\nAlso pick the SINGLE biggest story and write a 3-4 sentence Top Story in the same candid, witty voice.';
 
   const pick = (idx) => items[(idx || 1) - 1] || items[0];
 
@@ -283,18 +286,20 @@ async function summarizeWithClaude(categoryName, items) {
       model: CLAUDE_MODEL,
       max_tokens: 16000, // includes the model's thinking, not just the brief
       output_config: { effort: 'low' },
+      fallbacks: 'default',
       tools: [BRIEF_TOOL],
       tool_choice: { type: 'auto' },
       messages: [{ role: 'user', content: prompt + '\n\nDeliver the briefing by calling the emit_brief tool exactly once.' }]
     };
 
     // The model is asked (not forced) to use the tool, so try twice before giving up.
-    let parsed;
+    let parsed, usage;
     for (let attempt = 1; !parsed; attempt++) {
       const data = await callClaude(request);
       const block = (data.content || []).find(c => c.type === 'tool_use');
       if (data.stop_reason === 'tool_use' && block && block.input) {
         parsed = block.input;
+        usage = data.usage;
         const u = data.usage || {};
         console.log('    ' + categoryName + ' tokens: ' + u.input_tokens + ' in, ' + u.output_tokens + ' out (' + data.model + ')');
       } else if (attempt >= 2) {
@@ -317,7 +322,7 @@ async function summarizeWithClaude(categoryName, items) {
         source: item ? safeString(item.source) : '',
       };
     }
-    return { bullets, topStory };
+    return { bullets, topStory, usage };
   } catch (err) {
     console.log('    Claude error for ' + categoryName + ' (all retries used): ' + err.message);
     return {
@@ -398,7 +403,12 @@ async function runAgent() {
   }
 
   console.log('\nGetting Daily Data...');
-  const daily = await getDailyData(results, { callClaude, model: CLAUDE_MODEL, now: new Date() });
+  const daily = await getDailyData(results, { callClaude, model: RESEARCH_MODEL, editorModel: CLAUDE_MODEL, now: new Date() });
+  // Saved in the page so the real running cost can be checked.
+  daily.writer = results.reduce((t, r) => ({
+    input: t.input + ((r.summary.usage || {}).input_tokens || 0),
+    output: t.output + ((r.summary.usage || {}).output_tokens || 0)
+  }), { input: 0, output: 0 });
 
   console.log('\nBuilding dashboard...');
   const html = buildHTML(results, new Date().toISOString(), daily);

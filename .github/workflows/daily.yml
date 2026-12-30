@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
-    paths: [ 'agent.js', '.github/workflows/daily.yml' ]
+    paths: [ 'agent.js', 'daily-data.js', '.github/workflows/daily.yml' ]
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

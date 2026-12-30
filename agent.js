@@ -85,6 +85,9 @@ const SOURCES = {
   ],
 };
 
+// Models get retired. If every summary fails with "not_found_error", pick the
+// replacement here: https://platform.claude.com/docs/en/about-claude/model-deprecations
+const CLAUDE_MODEL = 'claude-sonnet-5-6';
 const MAX_ITEMS_PER_SOURCE = 5;
 const MAX_ITEM_AGE_DAYS = 7; // ignore anything older than this so the brief stays current
 const OUTPUT_FILE = path.join(__dirname, 'index.html');
@@ -172,14 +175,17 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const BRIEF_TOOL = {
   name: 'emit_brief',
   description: "Return the day's briefing for one category.",
+  strict: true,
   input_schema: {
     type: 'object',
+    additionalProperties: false,
     properties: {
       bullets: {
         type: 'array',
         description: '5 to 10 bullets, chosen by how much genuinely matters today.',
         items: {
           type: 'object',
+          additionalProperties: false,
           properties: {
             text: { type: 'string', description: 'Starts with a fitting emoji. 2-3 punchy sentences.' },
             sourceIndex: { type: 'integer', description: '1-based index of the article this came from.' }
@@ -189,6 +195,7 @@ const BRIEF_TOOL = {
       },
       topStory: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           headline: { type: 'string', description: 'Punchy headline with a wink.' },
           summary: { type: 'string', description: '3-4 candid witty sentences with the real stakes.' },
@@ -209,14 +216,16 @@ async function callClaude(body, attempts) {
   let lastErr;
   for (let i = 1; i <= attempts; i++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 90000);
+    const timer = setTimeout(() => controller.abort(), 150000);
     try {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': ANTHROPIC_API_KEY,
-          'anthropic-version': '2023-06-01'
+          'anthropic-version': '2023-06-01',
+          // Lets another model answer if the main one declines a news story.
+          'anthropic-beta': 'server-side-fallback-2026-07-01'
         },
         body: JSON.stringify(body),
         signal: controller.signal
@@ -229,7 +238,7 @@ async function callClaude(body, attempts) {
       if (data.error) {
         const type = data.error.type || '';
         const err = new Error(type + ': ' + data.error.message);
-        if (type === 'authentication_error' || type === 'permission_error' || type === 'invalid_request_error') {
+        if (type === 'authentication_error' || type === 'permission_error' || type === 'invalid_request_error' || type === 'not_found_error') {
           err.fatal = true;
         }
         throw err;
@@ -265,21 +274,29 @@ async function summarizeWithClaude(categoryName, items) {
   const pick = (idx) => items[(idx || 1) - 1] || items[0];
 
   try {
-    const data = await callClaude({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 8000,
+    const request = {
+      model: CLAUDE_MODEL,
+      max_tokens: 16000, // includes the model's thinking, not just the brief
+      output_config: { effort: 'low' },
+      fallbacks: 'default',
       tools: [BRIEF_TOOL],
-      tool_choice: { type: 'tool', name: 'emit_brief' },
-      messages: [{ role: 'user', content: prompt }]
-    });
+      tool_choice: { type: 'auto' },
+      messages: [{ role: 'user', content: prompt + '\n\nDeliver the briefing by calling the emit_brief tool exactly once.' }]
+    };
 
-    if (data.stop_reason === 'max_tokens') {
-      console.log('    NOTE: hit max_tokens for ' + categoryName + ' - output may be clipped.');
+    // The model is asked (not forced) to use the tool, so try twice before giving up.
+    let parsed;
+    for (let attempt = 1; !parsed; attempt++) {
+      const data = await callClaude(request);
+      const block = (data.content || []).find(c => c.type === 'tool_use');
+      if (data.stop_reason === 'tool_use' && block && block.input) {
+        parsed = block.input;
+        const u = data.usage || {};
+        console.log('    ' + categoryName + ' tokens: ' + u.input_tokens + ' in, ' + u.output_tokens + ' out (' + data.model + ')');
+      } else if (attempt >= 2) {
+        throw new Error('no usable answer, stop_reason=' + data.stop_reason);
+      }
     }
-
-    const block = (data.content || []).find(c => c.type === 'tool_use');
-    if (!block || !block.input) throw new Error('no tool_use block in response');
-    const parsed = block.input;
 
     const bullets = (parsed.bullets || []).map(b => {
       const item = pick(b.sourceIndex);
@@ -302,6 +319,7 @@ async function summarizeWithClaude(categoryName, items) {
     return {
       bullets: items.slice(0, 5).map(i => ({ text: i.title, link: safeString(i.link), source: safeString(i.source) })),
       topStory: null,
+      failed: true,
     };
   }
 }
@@ -366,6 +384,14 @@ async function runAgent() {
     categoryEntries.findIndex(e => e[0] === a.category) -
     categoryEntries.findIndex(e => e[0] === b.category)
   );
+
+  // If every summary failed, stop with an error: the last good edition stays
+  // online and GitHub reports a failed run, instead of a green check over a
+  // page of bare headlines.
+  if (results.every(r => r.summary.failed)) {
+    console.error('All summaries failed - not publishing. See the "Claude error" lines above.');
+    process.exit(1);
+  }
 
   console.log('\nBuilding dashboard...');
   const html = buildHTML(results, new Date().toISOString());

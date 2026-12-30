@@ -104,8 +104,7 @@ async function research(category, items, recent, deps, today) {
       model: deps.model,
       max_tokens: 16000,
       output_config: { effort: 'low' },
-      fallbacks: 'default',
-      tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 3, allowed_callers: ['direct'] }, DATA_TOOL],
+      tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 2, allowed_callers: ['direct'] }, DATA_TOOL],
       tool_choice: { type: 'auto' },
       messages
     }, 3);

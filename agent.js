@@ -88,7 +88,9 @@ const SOURCES = {
 
 // Models get retired. If every summary fails with "not_found_error", pick the
 // replacement here: https://platform.claude.com/docs/en/about-claude/model-deprecations
-const CLAUDE_MODEL = 'claude-sonnet-5-6';
+// Haiku keeps the monthly bill low. For sharper writing at roughly 20x the
+// token price, use 'claude-sonnet-5-6'.
+const CLAUDE_MODEL = 'claude-haiku-5-5';
 const MAX_ITEMS_PER_SOURCE = 5;
 const MAX_ITEM_AGE_DAYS = 7; // ignore anything older than this so the brief stays current
 const OUTPUT_FILE = path.join(__dirname, 'index.html');
@@ -224,9 +226,7 @@ async function callClaude(body, attempts) {
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': ANTHROPIC_API_KEY,
-          'anthropic-version': '2023-06-01',
-          // Lets another model answer if the main one declines a news story.
-          'anthropic-beta': 'server-side-fallback-2026-07-01'
+          'anthropic-version': '2023-06-01'
         },
         body: JSON.stringify(body),
         signal: controller.signal
@@ -283,7 +283,6 @@ async function summarizeWithClaude(categoryName, items) {
       model: CLAUDE_MODEL,
       max_tokens: 16000, // includes the model's thinking, not just the brief
       output_config: { effort: 'low' },
-      fallbacks: 'default',
       tools: [BRIEF_TOOL],
       tool_choice: { type: 'auto' },
       messages: [{ role: 'user', content: prompt + '\n\nDeliver the briefing by calling the emit_brief tool exactly once.' }]
